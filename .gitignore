@@ -1,0 +1,14 @@
+# Allow only the offline application, docs and portable tests.
+*
+!.gitignore
+!app.js
+!engine.js
+!i18n.js
+!controls.js
+!template.html
+!build.cjs
+!WaveMap.html
+!README.md
+!README.zh-CN.md
+!CHANGELOG.md
+!test.cjs
