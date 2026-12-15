@@ -31,13 +31,13 @@ onmessage=({data:{buffer,top,layer}})=>{
 }`;
 const workerURL=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}));
 let worker,all=[],ds=[],box,visible=[],current,group='',metric='',palette=new Map,number=0,storageKey='',records={},lo,hi;
-const colors=['#68b6ff','#3ce2bd','#ffca62','#f791dc','#ff8d65','#ac98ff','#d7ec75'];
+const colors=['#68b6ff','#3ce2bd','#ffca62','#df9afb','#60deff','#ac98ff','#d7ec75','#9ce9bd','#e9cdaa','#97aeff'];
 const fmt=x=>+x.toFixed(3);
-function status(message,error=false){$('status').textContent=message;$('status').className=error?'error':''}
+function status(message,error=false){$('status').dataset.raw=message;$('status').textContent=tr(message);$('status').className=error?'error':''}
 function options(el,items){el.replaceChildren(...items.map(([v,t])=>new Option(t,v)))}
 function reset(){
  $('range').hidden=true;$('low').value=$('high').value='';$('legend').replaceChildren();$('share').disabled=true;
- all=[];ds=[];visible=[];current=null;box=null;records={};group='';metric='';$('groups').replaceChildren();$('color').replaceChildren();$('search').value='';$('count').textContent='';points=[];render()
+ all=[];ds=[];visible=[];current=null;box=null;records={};group='';clearFilters();$('groups').replaceChildren();$('search').value='';$('count').textContent='';points=[];filter()
 }
 function decodeEmbedded(base64){
  if(Uint8Array.fromBase64)return Uint8Array.fromBase64(base64);
@@ -53,18 +53,19 @@ async function load(file){
  sourceFile=file;$('share').disabled=true;
  worker?.terminate();worker=new Worker(workerURL);
  reset();$('top').replaceChildren();$('layer').replaceChildren();
- $('source').textContent=file?file.name:($('data').dataset.file||'SiN_rev3.gds · 示例');
+ $('source').textContent=file?file.name:($('data').dataset.file||tr('内置版图'));
  status('正在解析…');
  worker.onerror=e=>status(e.message||'解析失败',true);
  worker.onmessage=({data:d})=>{
   if(d.error)return status(d.error,true);
   if(d.tops){options($('top'),d.tops.map(t=>[t,t]));if(!file&&d.tops.includes($('data').dataset.top))$('top').value=$('data').dataset.top;return $('top').onchange()}
   if(d.layers){options($('layer'),d.layers.map(([k,n])=>[k,k+'  ·  '+n]));if(!file&&d.layers.some(([k])=>k===$('data').dataset.layer))$('layer').value=$('data').dataset.layer;return $('layer').onchange()}
-  if(d.layer!==$('layer').value)return;
+  if(d.root!==$('top').value||d.layer!==$('layer').value)return;
   $('share').disabled=false;
   ({all,ds,box}=d);
   storageKey=['WaveMap',fingerprint,$('top').value,$('layer').value].join('|');
   if(!(ds.length===152&&ds.every(v=>/^[DPEUL]\d+_/.test(v.name))))storageKey+='|geometry-v2';
+  if(ds.some(v=>v.type==='Euler'||v.through))storageKey+='|expanded-v3';
   try{records=JSON.parse(localStorage.getItem(storageKey)||'{}')}catch{}
   let groups=[...new Set(ds.map(v=>v.group))];palette=new Map(groups.map((g,i)=>[g,colors[i]||'hsl('+i*137.5+' 80% 70%)']));
   for(let g of ['',...groups]){
@@ -72,13 +73,11 @@ async function load(file){
    if(g)btn.append(dot(palette.get(g)));
    let label=document.createElement('span');btn.append(label,'  '+ds.filter(v=>!g||v.group===g).length);
    btn.device=ds.find(v=>v.group===g);btn.label=label;
-   btn.onclick=()=>{group=g;filter()};$('groups').append(btn)
+   btn.onclick=()=>{group=g;clearFilters();filter()};$('groups').append(btn)
   }
   if(!file&&+$('data').dataset.ng>0)$('ng').value=$('data').dataset.ng;
   refreshFSR();
-  let keys=[...new Set(ds.flatMap(v=>Object.keys(v.params).filter(k=>typeof v.params[k]==='number')))];
-  options($('color'),[['','自动分组'],...keys.map(k=>[k,k])]);
-  $('count').textContent=ds.length+' 个器件';
+  $('count').textContent=tr(ds.length+' 个器件');
   status((ds.length?all.length+' 个图形 · '+fmt(box.w/1000)+' × '+fmt(box.h/1000)+' mm':'未匹配器件，可切换图层或手动测距')+(d.warning?' · 存在缺失引用或特殊变换':''),!!d.warning);
   current=ds.find(v=>v.id===(!file&&$('data').dataset.selected))||ds[Math.floor(ds.length/2)]||ds[0];fit(box);filter()
  };
@@ -96,17 +95,22 @@ $('demo').onclick=()=>load();
 window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files[0])load(e.dataTransfer.files[0])};
 function dot(c){let s=document.createElement('i');s.className='dot';s.style.background=c;return s}
 function color(v){
+ if(mark(v))return '#ff0000';
  if(!metric)return palette.get(v.group);
+ if(!scoped(v))return '#405366';
  let x=v.params[metric];if(x==null)return '#667785';
- let t=hi===lo?1.5:Math.max(0,Math.min(3,3*(x-lo)/(hi-lo))),i=Math.min(2,Math.floor(t)),p=[[97,172,255],[70,227,186],[255,224,109],[255,131,103]];
+ let t=hi===lo?1.5:Math.max(0,Math.min(3,3*(x-lo)/(hi-lo))),i=Math.min(2,Math.floor(t)),p=[[153,128,255],[85,186,255],[65,226,174],[255,225,106]];
  return 'rgb('+p[i].map((k,j)=>Math.round(k+(p[i+1][j]-k)*(t-i))).join(',')+')'
 }
 function filter(){
  let q=$('search').value.trim().toLowerCase();
- visible=ds.filter(v=>(!group||v.group===group)&&[v.name,v.id,v.type,...Object.values(v.params)].some(x=>String(x).toLowerCase().includes(q)));
+ let subset=subgroup(ds.filter(v=>!group||v.group===group));
+ updatePicker(subset);
+ visible=subset.filter(v=>[v.name,v.id,v.type,...Object.values(v.params)].some(x=>String(x).toLowerCase().includes(q)));
  if(!visible.includes(current)){current=visible[0];mirrorIndex=0;$('other').open=false}
  for(let btn of $('groups').children)btn.classList.toggle('active',group===btn.dataset.group);
- metric=$('color').value;let values=visible.map(v=>v.params[metric]).filter(Number.isFinite);
+ $('labels').disabled=!metric;
+ let values=visible.filter(scoped).map(v=>v.params[metric]).filter(Number.isFinite);
  lo=Math.min(...values);hi=Math.max(...values);
  $('range').hidden=!metric;$('low').placeholder=values.length?lo:'下限';$('high').placeholder=values.length?hi:'上限';
  let l=$('low').value===''?lo:+$('low').value,h=$('high').value===''?hi:+$('high').value;
@@ -114,10 +118,11 @@ function filter(){
  if(l<h){lo=l;hi=h}
  else if(values.length&&($('low').value||$('high').value))$('rangeNote').textContent='下限须小于上限，暂用自动范围';
  $('legend').replaceChildren();
- if(metric)$('legend').append(...(values.length?(lo===hi?['固定 '+lo]:[lo+'',document.createElement('i'),hi+'']):['无数据']));
+ if(metric)$('legend').append(...(values.length?(lo===hi?[tr('固定')+' '+lo]:[lo+'',document.createElement('i'),hi+'']):[tr('无数据')]));
+ $('rangeNote').textContent=tr($('rangeNote').textContent);
  render()
 }
-$('color').onchange=$('auto').onclick=()=>{$('low').value=$('high').value='';filter()};
+$('auto').onclick=()=>{$('low').value=$('high').value='';filter()};
 $('low').oninput=$('high').oninput=$('search').oninput=filter;
 function cell(row,text,tag='td'){let c=document.createElement(tag);c.textContent=text;row.append(c);return c}
 function isSecondary(k){return /^(端面|左端|右端|尖端间隔|周长|往返长度)/.test(k)}
@@ -128,11 +133,11 @@ function render(){
   let keys=[...new Set([metric,'环宽 nm','总线宽 nm','Gap nm','半径 µm',...visible.flatMap(v=>Object.keys(v.params))])].filter(k=>k&&(k===metric||!isSecondary(k)&&visible.some(v=>k in v.params)));
  let freq=new Map(keys.map(k=>[k,k===metric?Infinity:visible.reduce((n,v)=>n+Number(k in v.params),0)]));
  keys=keys.sort((a,b)=>freq.get(b)-freq.get(a)).slice(0,5);
- for(let k of ['编号','Cell',...keys,'已测'])cell(row,k,'th');
+ for(let k of ['编号','Cell',...keys,'已测'])cell(row,tr(k),'th');
  for(let v of visible){
   let r=document.createElement('tr');v.row=r;r.onclick=()=>select(v);
   cell(r,v.id).prepend(dot(color(v)));cell(r,v.name);
-  for(let k of keys)cell(r,v.params[k]??'—');
+  for(let k of keys)cell(r,tr(v.params[k]??'—'));
   cell(r,records[v.id]?.done?'✓':'');$('list').append(r)
  }
  select(current)
@@ -140,28 +145,29 @@ function render(){
 function select(v){
  if(current!==v){$('other').open=false;mirrorIndex=0}
  current?.row?.classList.remove('sel');current=v;
- $('info').hidden=!v;$('kind').textContent=v?v.type:'未选择';
+ $('flag').disabled=!v;$('flag').classList.toggle('active',!!v&&mark(v));$('flag').textContent=tr(v&&mark(v)?'★ 已标记':'☆ 标记');
+ $('info').hidden=!v;$('kind').textContent=v?v.type:tr('未选择');
  $('seq').textContent=(visible.indexOf(v)+1)+' / '+visible.length;
  for(let k of ['prev','next','focus'])$(k).disabled=!v;
  if(v){
   v.row.className='sel';let sc=$('list').parentElement.parentElement;
   sc.scrollTop=v.row.offsetTop-$('head').offsetTop-sc.clientHeight/2;
   $('name').textContent=v.name;$('coord').textContent=v.id+'   /   X '+v.x+'   Y '+v.y+' µm';
-  $('notice').textContent=v.review?'候选或含估计值 · 请核对局部几何':'';
+  $('notice').textContent=v.review?tr('候选或含估计值 · 请核对局部几何'):'';
   $('fields').replaceChildren();$('extra').replaceChildren();$('views').replaceChildren();
   if(v.mirrors){
    if(mirrorIndex>=v.mirrors.length)mirrorIndex=0;
    for(let [i,label] of (v.mirrors.length===2?['左镜齿形','右镜齿形','全腔']:['齿形','全长']).entries()){
-    let btn=document.createElement('button');btn.textContent=label;let idx=i===v.mirrors.length?-1:i;
+    let btn=document.createElement('button');btn.textContent=tr(label);let idx=i===v.mirrors.length?-1:i;
     btn.classList.toggle('active',mirrorIndex===idx);btn.onclick=()=>{mirrorIndex=idx;select(v)};$('views').append(btn)
    }
   }
-  for(let k of new Set(['环宽 nm','总线宽 nm','Gap nm','半径 µm',...Object.keys(v.params)])){
+  for(let k of new Set(['环宽 nm','半径 µm','上 Gap nm','上总线宽 nm','下 Gap nm','下总线宽 nm','总线宽 nm','Gap nm',...Object.keys(v.params)])){
    if(!(k in v.params))continue;
    let d=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small');
    if(k==='FSR GHz')continue;
    let secondary=isSecondary(k)||k==='Tip nm'&&v.params['周长 µm'];
-   b.textContent=v.params[k];s.textContent=k;d.append(s,b);$(secondary?'extra':'fields').append(d)
+   b.textContent=tr(v.params[k]);s.textContent=tr(k);d.append(s,b);$(secondary?'extra':'fields').append(d)
   }
   $('notes').value=records[v.id]?.note||'';$('done').checked=!!records[v.id]?.done;
   updateEstimate();
@@ -171,8 +177,8 @@ function select(v){
 }
 function lengthOf(v){return v.params['往返长度 µm']||v.params['周长 µm']}
 function groupLabel(v){
- if(!v)return '全部';
- if(!v.groupLength)return v.group;
+ if(!v)return tr('全部');
+ if(!v.groupLength)return tr(v.group);
  let ng=+$('ng').value;
  return v.family+' · '+(ng>0?'≈'+(299792.458/ng/v.groupLength).toFixed(1)+' GHz':'FSR —')
 }
@@ -185,10 +191,11 @@ function updateEstimate(){
  let len=lengthOf(current),ng=+$('ng').value;
  $('estimate').hidden=!len;$('fsr').textContent=len&&ng>0?'≈ '+(299792.458/ng/len).toFixed(1)+' GHz':'';
  $('formula').textContent=current.type==='FP'?'估算往返长度 2 × 腔长 + 左镜长 + 右镜长 = '+len+' µm。每面镜按半长穿透。':'按几何周长估算，群折射率对整张版图生效。'
+ if(english)$('formula').textContent=current.type==='FP'?'Round trip = 2 × cavity + both mirror lengths = '+len+' µm. Half-length penetration per mirror.':tr($('formula').textContent)
 }
 $('ng').oninput=()=>{refreshFSR();filter()};
 $('notes').oninput=$('done').onchange=()=>{
- records[current.id]={note:$('notes').value,done:$('done').checked};
+ records[current.id]={...records[current.id],note:$('notes').value,done:$('done').checked};
  current.row.lastChild.textContent=$('done').checked?'✓':'';
  try{localStorage.setItem(storageKey,JSON.stringify(records))}catch{$('save').textContent='无法保存到浏览器，请导出 CSV。'}
 };
@@ -198,7 +205,7 @@ window.onkeydown=e=>{if(!/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)){if(e.ke
 $('csv').onclick=()=>{
  if(!visible.length)return status('当前没有可导出的器件',true);
  let keys=[...new Set(visible.flatMap(v=>Object.keys(v.params)))];
- let rows=[['文件','顶层','图层','编号','Cell','类别','分组','X µm','Y µm',...keys,'需复核','已测','备注'],...visible.map(v=>[$('source').textContent,$('top').value,$('layer').value,v.id,v.name,v.type,groupLabel(v),v.x,v.y,...keys.map(k=>v.params[k]),v.review?'是':'',records[v.id]?.done?'是':'',records[v.id]?.note])];
+ let rows=[['文件','顶层','图层','编号','Cell','类别','分组','X µm','Y µm',...keys,'需复核','已测','标记','备注'].map(tr),...visible.map(v=>[$('source').textContent,$('top').value,$('layer').value,v.id,v.name,v.type,groupLabel(v),v.x,v.y,...keys.map(k=>tr(v.params[k])),v.review?tr('是'):'',records[v.id]?.done?tr('是'):'',mark(v)?tr('是'):'',records[v.id]?.note])];
  let csv=rows.map(row=>row.map(x=>'"'+(typeof x==='string'&&/^\s*[=+@-]/.test(x)?"'":'')+String(x??'').replaceAll('"','""')+'"').join(',')).join('\r\n');
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv'}));a.download=$('top').value+'-devices.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 };
@@ -268,8 +275,10 @@ function paint(c,{x,y,s},detail){
   plot(all,'#2d495b',.65);
   for(let v of visible)if(v!==current)plot(v.parts,color(v),.85)
  }
- if(current)plot(current.parts,detail?color(current):'#ffffff',detail?1:1.55);
+ if(current)plot(current.parts,detail||mark(current)?color(current):'#ffffff',detail?1:1.55);
+ if(!detail)for(let v of visible)if(mark(v))plot(v.parts,'#ff0000',2);
  ctx.restore();
+ if(!detail)drawLabels(ctx,w,h,X,Y);
  if(current&&!detail){
   let b=current.focus;ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.strokeRect(X(b.l)-4,Y(b.u)-4,b.w*s+8,b.h*s+8)
  }
@@ -303,7 +312,7 @@ map.onpointerup=e=>{
  let p=world(e);
  if(measure){
   if(points.length===2)points=[];points.push(p);
-  $('hint').textContent=points.length===2?'距离 '+fmt(Math.hypot(points[0].x-p.x,points[0].y-p.y))+' µm · 点击重新测量':'请选择第二点';draw();return
+  $('hint').textContent=tr(points.length===2?'距离 '+fmt(Math.hypot(points[0].x-p.x,points[0].y-p.y))+' µm · 点击重新测量':'请选择第二点');draw();return
  }
  let best=10/camera.s,pick;
  for(let v of visible){
@@ -323,7 +332,7 @@ map.onpointerup=e=>{
 };
 map.ondblclick=()=>{if(!measure)fit(current?.focus)};
 let hint=$('hint').textContent;
-$('ruler').onclick=()=>{points=[];measure=!measure;$('ruler').classList.toggle('active',measure);$('hint').textContent=measure?'依次点击两个位置 · 再按测距退出':hint;draw()};
+$('ruler').onclick=()=>{points=[];measure=!measure;$('ruler').classList.toggle('active',measure);$('hint').textContent=tr(measure?'依次点击两个位置 · 再按测距退出':hint);draw()};
 new ResizeObserver(draw).observe(map);
 $('share').onclick=async()=>{
  if(!box)return;
@@ -342,6 +351,7 @@ $('share').onclick=async()=>{
   status('网页包含完整 GDS，不含测试备注。请注意版图保密。')
  }catch(e){status(e.message,true)}
 };
+setupFilters();setupLanguage();
 if($('data').textContent)load();
 else{reset();status('拖入文件或点击右上角导入 GDS');$('share').disabled=true}
 

@@ -124,6 +124,7 @@ function recognize(all){
  bragg(all,used,add);
  let instances=Object.values(Object.groupBy(all,o=>o.instance));
  sagnacs(instances,all,used,add);
+ eulerLoops(instances,all,used,add);
  let curves=all.filter(o=>!used.has(o)&&o.p.length>=17&&Math.min(o.w,o.h)>3&&!/^frame_|marker/i.test(o.name));
  function ring(parts,straight=0){
   let b=bounds(parts),{x,y,w,h}=b,axis=w>=h?0:1;
@@ -255,14 +256,15 @@ function recognize(all){
   }
  }
  adc(all,used,add);
+ throughGuides(instances,all,used,add);
  let routes=connect(all),seeds=new Set(devices.flatMap(v=>v.parts));
  for(let v of devices)extend(v,routes,used,seeds);
  classifyOther(all.filter(o=>!used.has(o)&&!o.xy&&!o.array&&!/^(SEM|frame_|corner|nazca$)/i.test(o.name)),used,add,box);
- let core=devices.filter(v=>!['Waveguide','Taper','Edge'].includes(v.type));
+ let core=devices.filter(v=>v.through||!['Waveguide','Taper','Edge'].includes(v.type));
  for(let v of core)if(!v.traced)extend(v,routes,used,seeds);
  if(core.length){
   let linked=new Set(core.flatMap(v=>v.parts));
-  devices=devices.filter(v=>!(v.type==='Ring'&&v.name==='nazca'&&Math.abs(v.params['半径 µm']-10)<.01&&Math.abs(v.params['环宽 nm']-900)<3)&&(!['Waveguide','Taper','Edge'].includes(v.type)||v.parts.every(o=>!linked.has(o)&&!routes.get(o)?.size&&!/coupler|array|_test|resonator|taper_bend/i.test(o.name))))
+  devices=devices.filter(v=>v.through||!(v.type==='Ring'&&v.name==='nazca'&&Math.abs(v.params['半径 µm']-10)<.01&&Math.abs(v.params['环宽 nm']-900)<3)&&(!['Waveguide','Taper','Edge'].includes(v.type)||v.parts.every(o=>!linked.has(o)&&!routes.get(o)?.size&&!/coupler|array|_test|resonator|taper_bend/i.test(o.name))))
  }
  let bins=[];
  for(let v of devices){
@@ -326,7 +328,8 @@ function classifyOther(objects,used,add,box){
     if(Math.abs(z-other)>.005)continue;
     let H=cut(q,z+(side?1:-1)*.00001,ax);
     for(let i=1;i<H.length;i+=2){
-     if(H[i-1]<(ax?o.l:o.d)-.01||H[i]>(ax?o.r:o.u)+.01||H[i]-H[i-1]>=W*.8)continue;
+     let overlap=Math.min(H[i],ax?o.r:o.u)-Math.max(H[i-1],ax?o.l:o.d);
+     if(overlap<.2*(H[i]-H[i-1])||H[i]-H[i-1]>=W*.8)continue;
      ports[side].push((H[i-1]+H[i])/2);links.push(q)
     }
    }
@@ -516,6 +519,67 @@ function coupling(bus,ax,sign,gap,width,x,y,R,L){
  }
  return {width:nm(width),gap:nm(gap),angle:arc?Math.round(span*10)/10:0,range}
 }
+// Four separate Euler quadrants, with one or both straights split at the coupler.
+function eulerLoops(instances,all,used,add){
+ for(let g of instances){
+  if(g.length<6||g.length>40||g.some(o=>used.has(o)))continue;
+  let arcs=g.filter(o=>o.p.length>50),bars=g.filter(o=>o.p.length===5&&o.w>o.h);
+  if(arcs.length!==4||bars.length+4!==g.length)continue;
+  let b=bounds(g),rw=bars[0].h;
+  if(b.w<b.h||new Set(arcs.map(o=>[o.x>b.x,o.y>b.y].join())).size!==4)continue;
+  let rows=[bars.filter(o=>o.y>b.y),bars.filter(o=>o.y<b.y)];
+  if(rows.some(row=>!row.length||row.some(o=>Math.abs(o.y-row[0].y)>.006)))continue;
+  let L=bounds(rows[0]).w;
+  if(Math.abs(bounds(rows[1]).w-L)>.01||arcs.some(o=>Math.abs(o.h-b.h/2)>.01))continue;
+  let bus,side,gap=Infinity;
+  for(let o of all){
+   if(g.includes(o)||o.p.length!==5||o.w<1||o.h>6||o.l>b.x+.002||o.r<b.x-.002)continue;
+   let dist=o.y>b.y?o.d-b.u:b.d-o.u;
+   if(dist>0&&dist<5&&dist<gap){gap=dist;bus=o;side=o.y>b.y?'上':'下'}
+  }
+  if(!bus&&!/euler/i.test(g[0].name))continue;
+  let length=2*L;
+  for(let o of arcs){
+   let per=0;
+   for(let j=1;j<o.p.length;j++)per+=Math.hypot(o.p[j][0]-o.p[j-1][0],o.p[j][1]-o.p[j-1][1]);
+   length+=per/2-rw
+  }
+  let p={'环宽 nm':nm(rw),'直段 µm':round(L),'周长 µm':round(length)};
+  if(bus)Object.assign(p,{'总线宽 nm':nm(bus.h),'Gap nm':nm(gap),'耦合长度 µm':round(Math.min(bus.r,b.x+L/2)-Math.max(bus.l,b.x-L/2)),'总线方位':side});
+  add('Euler','Euler',bus?[...g,bus]:g,p,b,g[0].name,true)
+ }
+}
+// Require a narrow terminal on both ends to distinguish full test guides from routing.
+function throughGuides(instances,all,used,add){
+ let term=new Map;
+ for(let g of instances){
+  if(g.length<2||g.length>500)continue;
+  let b=bounds(g);
+  if(b.h>15||b.w<60||b.h<.1)continue;
+  for(let dir of [-1,1]){
+   let x=dir<0?b.l:b.r,H=g.flatMap(o=>cut(o,(dir>0?b.l:b.r)+dir*15,0)).sort((a,b)=>a-b);
+   if(![2,4,6].includes(H.length)||H[1]-H[0]>.55)continue;
+   let y=(H[0]+H.at(-1))/2;
+   term.set([round(x),Math.round(y*100),-dir].join(),{g,b,H})
+  }
+ }
+ for(let o of all){
+  if(used.has(o)||o.p.length!==5||o.w<500||o.h>5||o.h<.1)continue;
+  let widths=ends(o);if(!widths||widths.some(h=>Math.abs(h[1]-h[0]-o.h)>.002))continue;
+  let tips=[-1,1].map(dir=>term.get([round(dir<0?o.l:o.r),Math.round(o.y*100),dir].join()));
+  if(tips.some(t=>!t||t.g.includes(o)))continue;
+  let {H,g}=tips[0],type=['','Single','Double','Trident'][H.length/2];
+  let p={'宽度 nm':nm(o.h),'长度 µm':round(o.w),'端面':type,'Tip nm':nm(H[1]-H[0])};
+  if(H.length>=4){
+   p['尖端间隔 nm']=nm(H[2]-H[1]);p['尖端中心距 nm']=nm((H[3]+H[2]-H[1]-H[0])/2);
+   p['中心尖宽 nm']=nm(H[3]-H[2]);
+   let segments=g.filter(t=>t.w<10&&Math.abs(t.y-o.y)<.003&&t.h<=o.h+.001);
+   if(segments.length)p['左端 Taper 长 µm']=round(bounds(segments).w)
+  }
+  let v=add('Waveguide','直波导 · '+type,[o,...tips.flatMap(t=>t.g)],p,bounds([o]),o.name);
+  v.through=true
+ }
+}
 function ends(o){
  let H=cut(o,o.l+.00001,0),K=cut(o,o.r-.00001,0);
  if(H.length!==2||K.length!==2)return;
@@ -646,6 +710,8 @@ function extend(v,links,used,seeds){
   })
  }
 }
+
+
 
 
 

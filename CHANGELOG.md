@@ -1,5 +1,18 @@
 # WaveMap · Release history / 版本记录
 
+## 1.2.0
+
+- Detect multi-piece Euler racetracks, partially overlapping MMI ports, and through waveguides with single or trident tips. Show both add-drop couplers first.
+- Group color controls by device type, hide constant values, filter by an exact parameter value and annotate repeated sweeps. Reserve red for saved flags.
+- Add English and Chinese interfaces, light and dark skins, and a black layout canvas.
+- 补识别分段欧拉环、端口部分重叠的 MMI 和单尖、三尖端直波导。优先展示 Add-drop 双侧参数。
+- 着色按器件类型分层，只列变化参数。支持按值细分、扫描标注和本地红色标记。
+- 新增中英文切换、浅色与深色皮肤，版图画布保持黑色。
+
+Before upgrading, export notes to CSV. Layouts with newly indexed Euler rings or through guides use a separate record namespace to prevent mismatched IDs.
+
+升级前请先导出 CSV。新增欧拉环或贯通直波导的版图改用独立记录空间，避免重新编号导致错配。
+
 ## 1.1.0
 
 - Added FP, chirped Bragg mirrors, DFB arrays, Sagnac and add-drop recognition. Improved ADC, MMI and bus tracing. Added FSR labels and adjustable color limits.
