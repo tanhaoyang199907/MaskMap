@@ -7,7 +7,12 @@
 !controls.js
 !template.html
 !build.cjs
-!WaveMap.html
+!MaskMap.html
+!MaskMap-demo.gds
+!demo.py
+!logo.svg
+!demo.png
+!LICENSE
 !README.md
 !README.zh-CN.md
 !CHANGELOG.md

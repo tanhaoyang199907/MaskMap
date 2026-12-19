@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 64 64" role="img" aria-label="MaskMap">
+ <defs>
+  <linearGradient id="glass" x2=".95" y2="1">
+   <stop stop-color="#96fff2"/><stop offset=".52" stop-color="#2ee2d0"/><stop offset="1" stop-color="#19a5e8"/>
+  </linearGradient>
+ </defs>
+ <rect width="64" height="64" rx="14" fill="#071729"/>
+ <circle cx="32" cy="26.5" r="16.5" fill="none" stroke="url(#glass)" stroke-width="5.5"/>
+ <path d="M3 50.5 16 49h32l13 1.5v2L48 54H16L3 52.5Z" fill="#ffcf6a"/>
+</svg>

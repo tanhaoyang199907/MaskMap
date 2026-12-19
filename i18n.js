@@ -8,6 +8,9 @@ const phrases={
  '层级过深或实例过多':'Too many instances or nesting levels','没有找到 GDS 顶层结构':'No top cell found','GDS 记录长度异常':'Invalid GDS record length','顶层没有可显示的几何':'Empty top cell','单层图形超过 25000 个，请选择较小的顶层或图层':'Over 25,000 shapes. Select a smaller cell or layer.','展开后超过 3200 万顶点，请选择较小的 Cell':'Over 32 million vertices. Select a smaller cell.'
 };
 const terms={
+ '非对称':'Asymmetric','对称':'Symmetric','展开分组':'Expand groups','收起分组':'Collapse groups',
+ '同心环测试结构':'Concentric test','外 → 内':'Outer → inner',
+ '级联 MMI':'Cascaded MMI','级数':'Stages','测试结构':'Test structure','非对称 MZI':'Asymmetric MZI','同心环数':'Concentric rings','内环半径':'Inner radii',
  '上总线宽':'Upper bus width','下总线宽':'Lower bus width','总线宽':'Bus width','环宽':'Ring width','左端':'Left facet','右端':'Right facet','中心尖宽':'Center tip width','尖端中心距':'Tip pitch','尖端间隔':'Tip gap','合束段长':'Combiner length','端面':'Facet','最小半径估计':'Estimated minimum radius','半径':'Radius','周长':'Perimeter','包角':'Wrap angle','总线方位':'Bus side','直段长':'Straight length','直段':'Straight','端口中心距':'Port pitch','BOX 侧宽':'Width at BOX','外侧宽':'Outer width','耦合长度':'Coupling length','上臂':'Upper arm ','下臂':'Lower arm ','左宽':'left width','右宽':'right width','腔波导宽':'Cavity width','光栅波导宽':'Grating guide width','波导宽':'Guide width','中心周期':'Center period','调制深度':'Modulation depth','光栅长度':'Grating length','往返长度':'Round trip','腔长':'Cavity length','周期':'Period','占空比':'Duty cycle','每排齿数':'Teeth per row','排数':'Rows','齿宽':'Tooth width','齿高':'Tooth height','齿数':'Teeth','侧间隙':'Side gap','类型':'Type','聚焦角估计':'Estimated focus angle','宽端':'Wide end','长度':'Length','宽度':'Width','范围':' range','直波导':'Waveguide','耦合':'coupler','中心距':'Center spacing','臂长差估计':'Estimated arm imbalance','臂':'Arm','估计':'estimate','左':'Left ','右':'Right ','上':'Upper ','下':'Lower ','内':'Inner ','长':'length','宽':'width',' 个图形':' shapes',' 个器件':' devices','存在缺失引用或特殊变换':'Missing references or special transforms','固定':'Fixed','距离':'Distance','点击重新测量':'Click to restart','示例':'demo'
 };
 const termPattern=new RegExp(Object.keys(terms).sort((a,b)=>b.length-a.length).join('|'),'g');
@@ -27,7 +30,7 @@ function setupLanguage(){
  let dark=false;
  try{english=localStorage.getItem('wm.lang')==='en';dark=localStorage.getItem('wm.theme')==='dark'}catch{}
  function apply(){
-  document.documentElement.lang=english?'en':'zh-CN';document.title='WaveMap · '+tr('光子版图索引');
+  document.documentElement.lang=english?'en':'zh-CN';document.title='MaskMap · '+tr('光子版图索引');
   document.body.classList.toggle('dark',dark);$('lang').textContent=english?'中文':'English';
   $('theme').textContent=dark?(english?'Light':'浅色'):(english?'Dark':'深色');
   translate.forEach(fn=>fn());

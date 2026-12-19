@@ -1,29 +1,45 @@
-# WaveMap · Photonic layout explorer
+<p align="center"><img src="logo.svg" width="82" alt="MaskMap microring"></p>
+<h1 align="center">MaskMap</h1>
+<p align="center"><b>From a GDS file to a photonic test map, offline.</b></p>
+<p align="center">English · <a href="README.zh-CN.md">简体中文</a> · <a href="CHANGELOG.md">Release notes</a> · <a href="LICENSE">MIT</a></p>
 
-**English** · [简体中文](README.zh-CN.md) · [Release history](CHANGELOG.md)
+**Which ring did we just measure?** Open the layout, follow the bus from the facet and click the ring. Read the gap and waveguide widths, flag the device and save the spectrum filename next to it.
 
-Inspect photonic devices directly in a GDSII layout. WaveMap measures geometry, groups similar devices and highlights parameter sweeps. It runs locally in the browser without a server or external dependencies.
+[Download MaskMap.html](https://github.com/tanhaoyang199907/MaskMap/releases/latest/download/MaskMap.html) · [Get the synthetic GDS](https://github.com/tanhaoyang199907/MaskMap/releases/latest/download/MaskMap-demo.gds)
 
-## Quick start
+![MaskMap showing a routed synthetic die and a selected pulley resonator](demo.png)
 
-1. Download the raw [WaveMap.html](WaveMap.html) file and open it in a recent Chrome or Edge browser. No installation or manual flattening is required.
-2. Drop in a GDS file. Check the suggested top cell and layer. Click a device or table row, scroll to zoom, drag to pan and double-click to focus.
-3. Choose a group such as Add-drop, then filter by an exact ring width. Under **Color by**, varying core parameters appear in teal and secondary ones in gray. In All, expand a device type first. Other types dim.
-4. Set optional color limits and toggle **Show values**. Repeated rows share labels. Approximately matching columns use ≈. Labels can be omitted to avoid collisions. Check individual readings in the details panel.
-5. Flag devices in red and record notes. Flags, notes and test status stay in the current browser. Clear filters before exporting a full CSV backup. Back up before upgrading because reindexing may change IDs.
-6. Switch languages and themes in the header. The layout canvas stays black.
+## Try a sweep in one minute
 
-**Sharing a layout** embeds the entire original GDS, including hidden layers, in the exported HTML. Share it only with authorized recipients. Notes, flags and test status are excluded.
+1. Open the downloaded HTML in a recent Chrome or Edge. It starts with a synthetic chip. No installation, server, cloud upload or manual flattening required.
+2. Select a **Pulley** group. Choose **Color by → Gap nm** and **Show values**. Follow the gradient along the row. Double-click a device to zoom, drag to pan, and use **Fit all** to return.
+3. Choose a ring width under **Filter by parameter**. Adjust the group index to update the estimated FSR. Use **Other parameters** for coordinates and facet data.
+4. Drag in your GDSII file and check the suggested top cell and layer. Flag devices in red, write test notes and export the filtered CSV. Clear filters first to back up all rows.
 
-## Measurement model
+**Keep designs private.** Analysis runs in the browser. Notes and flags are local to the browser. Export them before upgrading because IDs may change. **Save interactive HTML** includes the entire original GDS, even hidden layers. It excludes test notes. Only share that file with authorized recipients.
 
-- Geometry rules cover common rings, pulley and add-drop buses, segmented Euler racetracks, Sagnac loops, MMIs, ADCs, MZI candidates, through guides, tapers, facets, FP cavities, CBGs, DFB arrays and gratings. Some detectors also use cell names. Complex routing, merged polygons, arbitrary rotations and multilayer connections can produce incomplete or incorrect matches.
-- MMI sides A/B mean left/right or bottom/top. Ports count upwards or rightwards. Bus widths use the center section. Euler loop perimeter is estimated from four bend sections and the straights. Trident scans include tip width, gap and pitch.
-- FSR estimates use round-trip length and a shared group index (default 2.1). Groups use a 3% length tolerance. FP length is twice the mirror separation plus both mirror lengths, assuming half-length penetration per mirror. Equal-length mirrors are grouped as symmetric even when their periods differ. Amax is per sidewall. Chirp comes from fitting sidewall phase.
-- WaveMap analyzes one layer at a time. Limits are 25,000 shapes per layer, 32 million expanded vertices and 300,000 instances. Regular post arrays use a compact representation. Verify critical dimensions in your layout editor.
+## What it measures
 
-## Development
+| Click | Look for |
+| --- | --- |
+| Point, pulley, racetrack, Euler, add-drop or Sagnac | Ring width, bus widths, gaps, wrap angle or coupling length where measurable |
+| Concentric test structure | Wall widths ordered from the outermost ring inward |
+| MMI, MZI or ADC | Box dimensions, port pitch and tapers, cascaded stages, estimated arm imbalance or coupling geometry |
+| Straight guide, taper or coupler | Width, length, tip geometry or grating pitch and duty cycle |
+| DBR, CBG, DFB or FP | Period, chirp, modulation amplitude, mirror lengths and cavity length where available |
 
-Use Node.js 24 or newer. Run `node build.cjs` to rebuild the standalone app and `node test.cjs` for synthetic geometry checks. Optionally run `node build.cjs path/to/design.gds` to create a private local index.html containing that design. The Git allowlist excludes layouts, screenshots and embedded designs.
+MaskMap uses geometry and some cell-name hints. It follows matched endpoints across cells. One connecting route between MMIs suggests a cascade, two independent routes suggest an interferometer. MMI ports count from bottom to top or left to right. Concentric groups are treated as test structures.
 
-Feature releases increment the minor version. Fix-only releases increment the patch version.
+FSR uses a common group index (default 2.1) and the round-trip length. Length groups use a 3% tolerance. For FP cavities the estimated round trip is twice the clear cavity length plus both mirror lengths, assuming half-mirror penetration. Equal lengths indicate a symmetric pair. Amax is the amplitude of one sidewall. Chirp is estimated from the fitted phase. Very small chirps may appear uniform.
+
+**Check critical dimensions in a layout editor.** Candidates can be wrong, especially with merged shapes, unusual rotations, multilayer paths or shared buses. The viewer processes one layer at a time, up to 25,000 shapes per layer, 32 million expanded vertices and 300,000 instances. During navigation a cached preview is replaced by the detailed drawing after motion stops.
+
+## Inside the example
+
+The example has 107 devices. Five staggered banks of resonators span different FSR ranges. Each channel has input and output tapers at opposite facets. Four-port ADC and MMI measurements, Bragg guides, FP cavities and straight references occupy separate rows. The [generator](demo.py) uses a fixed random seed and the generic GDSFactory PDK. It reads no design files. The example is for learning and software testing, with no foundry or optical validation.
+
+## Build and test
+
+Use Node.js 24 or newer. Run `node build.cjs` and `node test.cjs`. The distributable checks the synthetic GDS checksum before embedding it. An optional local GDS argument only changes the ignored `index.html`. To regenerate the example, install `gdsfactory==9.51.0` in a separate Python 3.12 environment and run `python demo.py`. The script checks physical connectivity in the exported GDS with KLayout. Verify any changed fixture before updating the checksum.
+
+The maintainer defined the requirements and photonic test cases and supplied testing feedback. The implementation was generated with OpenAI Codex. Please use synthetic examples when reporting issues.

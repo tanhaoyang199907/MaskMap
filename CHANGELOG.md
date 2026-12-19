@@ -1,4 +1,17 @@
-# WaveMap · Release history / 版本记录
+# MaskMap · Release history / 版本记录
+
+Feature updates increment the minor version and fixes increment the patch version. 新功能增加次版本，纯修复增加补丁版本。
+
+## 1.3.0
+
+- WaveMap is now MaskMap. Includes a synthetic, facet-routed GDSFactory demo, a new logo and bilingual guides.
+- Trace segmented racetracks and MMI test paths across flattened layouts. Report cascades, asymmetric MZIs and concentric test widths. Distinguish parallel test lines from couplers.
+- Transfer polygon coordinates in a packed buffer and cache navigation previews. Collapse long group lists.
+- WaveMap 更名 MaskMap，更新标志与双语说明，加入由 GDSFactory 独立生成的双端面合成示例。
+- 改进平铺版图的跑道环、级联 MMI 和非对称 MZI 识别。同心环按外到内列出线宽，减少平行直波导误判为 ADC。
+- 坐标批量传输，缩放和平移使用缓存预览。分组较多时可折叠。
+
+Export notes before upgrading. Reindexing may change IDs. 升级前请导出测试记录，重新识别可能改变编号。
 
 ## 1.2.0
 

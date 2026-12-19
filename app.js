@@ -26,7 +26,17 @@ onmessage=({data:{buffer,top,layer}})=>{
   let all=flat.shapes.filter(o=>o.layer===layer);
   if(all.length>25000)throw Error('单层图形超过 25000 个，请选择较小的顶层或图层');
   let ds=recognize(all);
-  postMessage({all,ds,box:bounds(all),warning:flat.missing+lib.ignored,layer,root:flat.root})
+  // Transfer one numeric buffer instead of cloning millions of JS arrays.
+  let buf=new Float64Array(all.reduce((n,o)=>n+2*o.p.length,0)),at=0;
+  let original=all.map(o=>o.p);
+  try{
+   for(let o of all){
+    let start=at;
+    for(let [x,y] of o.p){buf[at++]=x;buf[at++]=y}
+    o.coords=buf.subarray(start,at);o.p=null
+   }
+   postMessage({all,ds,box:bounds(all),warning:flat.missing+lib.ignored,layer,root:flat.root},[buf.buffer])
+  }finally{all.forEach((o,i)=>{o.p=original[i];delete o.coords})}
  }catch(e){postMessage({error:e.message})}
 }`;
 const workerURL=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}));
@@ -36,6 +46,7 @@ const fmt=x=>+x.toFixed(3);
 function status(message,error=false){$('status').dataset.raw=message;$('status').textContent=tr(message);$('status').className=error?'error':''}
 function options(el,items){el.replaceChildren(...items.map(([v,t])=>new Option(t,v)))}
 function reset(){
+ $('groups').classList.remove('expanded');$('expand').hidden=true;
  $('range').hidden=true;$('low').value=$('high').value='';$('legend').replaceChildren();$('share').disabled=true;
  all=[];ds=[];visible=[];current=null;box=null;records={};group='';clearFilters();$('groups').replaceChildren();$('search').value='';$('count').textContent='';points=[];filter()
 }
@@ -66,8 +77,9 @@ async function load(file){
   storageKey=['WaveMap',fingerprint,$('top').value,$('layer').value].join('|');
   if(!(ds.length===152&&ds.every(v=>/^[DPEUL]\d+_/.test(v.name))))storageKey+='|geometry-v2';
   if(ds.some(v=>v.type==='Euler'||v.through))storageKey+='|expanded-v3';
+  if(ds.some(v=>v.params['同心环数']||v.params['测试结构']||v.through&&!v.params['端面']))storageKey+='|topology-v4';
   try{records=JSON.parse(localStorage.getItem(storageKey)||'{}')}catch{}
-  let groups=[...new Set(ds.map(v=>v.group))];palette=new Map(groups.map((g,i)=>[g,colors[i]||'hsl('+i*137.5+' 80% 70%)']));
+  let groups=[...new Set(ds.map(v=>v.group))];palette=new Map(groups.map((g,i)=>[g,colors[i]||'hsl('+(36+i*137.5%265)+' 80% 70%)']));
   for(let g of ['',...groups]){
    let btn=document.createElement('button');btn.dataset.group=g;
    if(g)btn.append(dot(palette.get(g)));
@@ -79,7 +91,7 @@ async function load(file){
   refreshFSR();
   $('count').textContent=tr(ds.length+' 个器件');
   status((ds.length?all.length+' 个图形 · '+fmt(box.w/1000)+' × '+fmt(box.h/1000)+' mm':'未匹配器件，可切换图层或手动测距')+(d.warning?' · 存在缺失引用或特殊变换':''),!!d.warning);
-  current=ds.find(v=>v.id===(!file&&$('data').dataset.selected))||ds[Math.floor(ds.length/2)]||ds[0];fit(box);filter()
+  current=ds.find(v=>v.id===(!file&&$('data').dataset.selected))||(!file&&ds.find(v=>v.type==='Pulley'))||ds[Math.floor(ds.length/2)]||ds[0];fit(box);filter()
  };
  let fingerprint;
  try{
@@ -125,7 +137,7 @@ function filter(){
 $('auto').onclick=()=>{$('low').value=$('high').value='';filter()};
 $('low').oninput=$('high').oninput=$('search').oninput=filter;
 function cell(row,text,tag='td'){let c=document.createElement(tag);c.textContent=text;row.append(c);return c}
-function isSecondary(k){return /^(端面|左端|右端|尖端间隔|周长|往返长度)/.test(k)}
+function isSecondary(k){return /^(端面|左端|右端|尖端间隔|周长|往返长度|内环半径)/.test(k)}
 function render(){
  $('total').textContent=visible.length+' / '+ds.length;
  $('list').replaceChildren();$('head').replaceChildren();
@@ -180,12 +192,26 @@ function groupLabel(v){
  if(!v)return tr('全部');
  if(!v.groupLength)return tr(v.group);
  let ng=+$('ng').value;
- return v.family+' · '+(ng>0?'≈'+(299792.458/ng/v.groupLength).toFixed(1)+' GHz':'FSR —')
+ return tr(v.family)+' · '+(ng>0?'≈'+(299792.458/ng/v.groupLength).toFixed(1)+' GHz':'FSR —')
 }
+const expand=document.createElement('button');
+expand.id='expand';expand.hidden=true;expand.setAttribute('aria-controls','groups');$('count').after(expand);
+function groupToggle(){
+ let g=$('groups'),open=g.classList.contains('expanded');
+ expand.hidden=!open&&g.scrollHeight<=g.clientHeight;
+ expand.textContent=tr(open?'收起分组':'展开分组');
+ expand.setAttribute('aria-expanded',String(open))
+}
+expand.onclick=()=>{
+ let g=$('groups');g.classList.toggle('expanded');groupToggle();
+ let chosen=g.querySelector('.active');if(chosen)g.scrollTop=chosen.offsetTop-g.firstElementChild.offsetTop
+};
+new ResizeObserver(groupToggle).observe($('groups'));
 function refreshFSR(){
  let ng=+$('ng').value;
  for(let v of ds)if(lengthOf(v))v.params['FSR GHz']=ng>0?fmt(299792.458/ng/lengthOf(v)):null;
  for(let b of $('groups').children)b.label.textContent=groupLabel(b.device)
+ groupToggle();
 }
 function updateEstimate(){
  let len=lengthOf(current),ng=+$('ng').value;
@@ -215,9 +241,29 @@ let camera={x:0,y:0,s:1},points=[],measure=false,drag,frame,mirrorIndex=0;
 function view(c,b,pad=.92){return {x:b.x,y:b.y,s:pad*Math.min(c.clientWidth/Math.max(.001,b.w),c.clientHeight/Math.max(.001,b.h))}}
 function fit(b){if(b){camera=view(map,b,b===box?.94:.65);draw()}}
 $('fit').onclick=()=>fit(box);$('focus').onclick=()=>fit(current?.focus);
+let cachedView,settle,previewFrame;
+const preview=document.createElement('canvas');
+function navigate(){
+ if(!cachedView||all.length<1500)return draw();
+ clearTimeout(settle);settle=setTimeout(draw,100);
+ if(previewFrame)return;
+ previewFrame=requestAnimationFrame(()=>{
+  previewFrame=0;
+  if(!cachedView)return;
+  let s=camera.s/cachedView.s,d=devicePixelRatio,ctx=map.getContext('2d');
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,map.width,map.height);
+  ctx.drawImage(preview,map.width*(1-s)/2+(cachedView.x-camera.x)*camera.s*d,
+   map.height*(1-s)/2+(camera.y-cachedView.y)*camera.s*d,map.width*s,map.height*s)
+ })
+}
 function draw(){
+ clearTimeout(settle);cancelAnimationFrame(previewFrame);previewFrame=0;cachedView=null;
  cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{
   paint(map,camera,false);
+  if(all.length>=1500&&map.width&&map.height){
+   preview.width=map.width;preview.height=map.height;
+   preview.getContext('2d').drawImage(map,0,0);cachedView={...camera}
+  }
   if(current){
    let m=current.mirrors?.[mirrorIndex];
    let b=m?{x:m.x,y:m.y,w:Math.min(m.w,10*(m.period||current.params['周期 nm']||500)/1000),h:m.h}:current.focus;
@@ -225,9 +271,16 @@ function draw(){
   }
  })
 }
-function path(o){
- if(o.path2d)return o.path2d;
- let p=new Path2D();for(let [x,y] of o.p)p.lineTo(x,y);return o.path2d=p
+function path(o,s){
+ let a=o.coords,coarse=s<.4&&a.length>300,key=coarse?'overview':'path2d';
+ if(o[key])return o[key];
+ let p=new Path2D();
+ for(let i=0;i<a.length;i+=2){
+  // Preserve endpoints and long edges (including split-ring seams).
+  if(coarse&&i%16&&i+2<a.length&&Math.abs(a[i-2]-a[i+2])+Math.abs(a[i-1]-a[i+3])<3)continue;
+  p.lineTo(a[i],a[i+1])
+ }
+ return o[key]=p
 }
 function paint(c,{x,y,s},detail){
  let w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio,ctx=c.getContext('2d');
@@ -266,8 +319,11 @@ function paint(c,{x,y,s},detail){
     }
     continue
    }
-   let p=path(o);
-   if(!o.path)ctx.fill(p,'evenodd');
+   let p=path(o,s);
+   if(!o.path&&(s>=.4||o.coords.length<300)){
+    ctx.fill(p,'evenodd');
+    if(s>=4)continue
+   }
    ctx.lineWidth=Math.max(o.path,size/s);ctx.stroke(p)
   }
  }
@@ -295,7 +351,7 @@ function world(e){
 }
 map.onwheel=e=>{
  e.preventDefault();let p=world(e);camera.s=Math.max(.0001,Math.min(50000,camera.s*Math.exp(-e.deltaY*.0018)));
- let q=world(e);camera.x+=p.x-q.x;camera.y+=p.y-q.y;draw()
+ let q=world(e);camera.x+=p.x-q.x;camera.y+=p.y-q.y;navigate()
 };
 map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,...{cx:camera.x,cy:camera.y}}};
 map.onpointermove=e=>{
@@ -303,7 +359,7 @@ map.onpointermove=e=>{
  if(drag){
   let dx=e.clientX-drag.x,dy=e.clientY-drag.y;
   if(Math.hypot(dx,dy)>3)drag.moved=true;
-  if(drag.moved){camera.x=drag.cx-dx/camera.s;camera.y=drag.cy+dy/camera.s;draw()}
+  if(drag.moved){camera.x=drag.cx-dx/camera.s;camera.y=drag.cy+dy/camera.s;navigate()}
  }
 };
 map.onpointercancel=()=>drag=null;
@@ -320,8 +376,9 @@ map.onpointerup=e=>{
   if(p.x>b.l&&p.x<b.r&&p.y>b.d&&p.y<b.u&&v.type!=='MZI'){pick=v;break}
   for(let o of v.parts){
    if(p.x<o.l-best||p.x>o.r+best||p.y<o.d-best||p.y>o.u+best)continue;
-   for(let i=1;i<o.p.length;i++){
-    let [a,b]=o.p[i-1],[u,z]=o.p[i],dx=u-a,dy=z-b;
+   let coords=o.xy||o.coords;
+   for(let i=2;i<coords.length;i+=2){
+    let a=coords[i-2],b=coords[i-1],dx=coords[i]-a,dy=coords[i+1]-b;
     let t=Math.max(0,Math.min(1,((p.x-a)*dx+(p.y-b)*dy)/(dx*dx+dy*dy||1)));
     let distance=Math.hypot(a+dx*t-p.x,b+dy*t-p.y)-o.path/2;
     if(distance<best){best=distance;pick=v}
@@ -345,7 +402,7 @@ $('share').onclick=async()=>{
    for(let i=0;i<bytes.length;i+=24576)chunks.push(btoa(String.fromCharCode(...bytes.subarray(i,i+24576))));
    data.textContent=chunks.join('')
   }else data.textContent=$('data').textContent;
-  let a=document.createElement('a');a.download=name+'-WaveMap.html';
+  let a=document.createElement('a');a.download=name+'-MaskMap.html';
   a.href=URL.createObjectURL(new Blob(['<!doctype html>',doc.outerHTML],{type:'text/html;charset=utf-8'}));
   a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
   status('网页包含完整 GDS，不含测试备注。请注意版图保密。')

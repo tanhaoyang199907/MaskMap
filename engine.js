@@ -124,8 +124,19 @@ function recognize(all){
  bragg(all,used,add);
  let instances=Object.values(Object.groupBy(all,o=>o.instance));
  sagnacs(instances,all,used,add);
- eulerLoops(instances,all,used,add);
+ let routes=connect(all),components=routeComponents(routes);
+ let chains=[...new Set(components.values())];
+ eulerLoops([...instances,...chains],all,used,add);
  let curves=all.filter(o=>!used.has(o)&&o.p.length>=17&&Math.min(o.w,o.h)>3&&!/^frame_|marker/i.test(o.name));
+ // A concentric wall crosses a diameter just like two buses. Exclude closed
+ // walls before measuring a coupler, independent of polygon iteration order.
+ let walls=new Set;
+ for(let g of chains)if(g.length===2&&g.every(o=>o.p.length>=17)){
+  let b=bounds(g);
+  if(Math.abs(b.w-b.h)<.012&&g.every(o=>Math.abs(o.w-b.w)<.01||Math.abs(o.h-b.h)<.01))g.forEach(o=>walls.add(o))
+ }
+ for(let o of curves)if(Math.abs(o.w-o.h)<.012&&cut(o,o.x+.0001,0).length===4&&cut(o,o.y+.0001,1).length===4)walls.add(o);
+ let circles=new Map;
  function ring(parts,straight=0){
   let b=bounds(parts),{x,y,w,h}=b,axis=w>=h?0:1;
   if(!straight&&Math.abs(w-h)>.012&&parts.length>1)return;
@@ -175,7 +186,7 @@ function recognize(all){
   if(L)p['直段 µm']=round(L);
   let best=Infinity,bus,bw,side,candidates=[];
   for(let o of all){
-   if(parts.includes(o)||o.r<b.l-5||o.l>b.r+5||o.d>b.u+5||o.u<b.d-5)continue;
+   if(parts.includes(o)||o.r<b.l-5||o.l>b.r+5||o.d>b.u+5||o.u<b.d-5||walls.has(o))continue;
    for(let ax of L?[axis]:[0,1]){
     let mid=ax?y:x,base=ax?x:y;
     if(mid<(ax?o.d:o.l)||mid>(ax?o.u:o.r))continue;
@@ -220,7 +231,7 @@ function recognize(all){
    }
    }
    links.push(bus);
-   for(let dir of [-1,1]){
+   if(instances.length>1||!routes.has(bus))for(let dir of [-1,1]){
     let edge=dir<0?'l':'r',opp=dir<0?'r':'l';
     let line=all.find(o=>o!==bus&&o.w>10&&o.h<6&&Math.abs(o[opp]-bus[edge])<tolerance&&o.y>=bus.d&&o.y<=bus.u&&cut(bus,bus[edge]-dir*.0001,0).some(z=>Math.abs(o.y-z)<1.5));
     if(!line)continue;
@@ -238,7 +249,12 @@ function recognize(all){
    }
   }
   let label=type+(p['端面']&&p['端面']!=='Single'?' · '+p['端面']:'');
-  add(type,label,parts.concat(links),p,b,bus?.name||parts[0].name,!bus||euler)
+  let dev=add(type,label,parts.concat(links),p,b,bus?.name||parts[0].name,!bus||euler);
+  if(!L){
+   let key=round(x)+'/'+round(y);
+   if(!circles.has(key))circles.set(key,[]);
+   circles.get(key).push(dev)
+  }
  }
  for(let g of instances)if(g.length>=2&&g.length<=8&&g.every(o=>!used.has(o)&&o.p.length>16)&&Math.abs(bounds(g).w-bounds(g).h)<.012)ring(g);
  for(let o of curves){
@@ -248,6 +264,10 @@ function recognize(all){
    if(o===q||used.has(q))continue;
    if(Math.abs(o.r-q.l)<tolerance&&Math.abs(o.y-q.y)<tolerance&&Math.abs(o.h-q.h)<tolerance||
       Math.abs(o.u-q.d)<tolerance&&Math.abs(o.x-q.x)<tolerance&&Math.abs(o.w-q.w)<tolerance)ring([o,q]);
+   else if(q.d>o.u&&q.d-o.u<500&&Math.abs(o.x-q.x)<tolerance&&Math.abs(o.w-q.w)<tolerance&&Math.abs(o.h-q.h)<tolerance){
+    let bars=all.filter(z=>Math.abs(z.d-o.u)<tolerance&&Math.abs(z.u-q.d)<tolerance&&(Math.abs(z.l-o.l)<tolerance||Math.abs(z.r-o.r)<tolerance));
+    if(bars.length===2)ring([o,q,...bars],q.d-o.u)
+   }
    else if(q.l>o.r&&q.l-o.r<500&&Math.abs(o.y-q.y)<tolerance&&Math.abs(o.h-q.h)<tolerance&&Math.abs(o.w-q.w)<tolerance){
     let bars=all.filter(z=>Math.abs(z.l-o.r)<tolerance&&Math.abs(z.r-q.l)<tolerance&&(Math.abs(z.u-o.u)<tolerance||Math.abs(z.d-o.d)<tolerance));
     if(bars.length===2)ring([o,q,...bars],q.l-o.r)
@@ -255,11 +275,29 @@ function recognize(all){
    if(used.has(o))break
   }
  }
- adc(all,used,add);
+ let nested=new Set;
+ for(let group of circles.values())if(group.length>1){
+  group.sort((a,b)=>b.focus.w-a.focus.w);
+  let [outer,...inner]=group;
+  let widths=group.map(v=>v.params['环宽 nm']);
+  outer.type='Concentric';outer.group='同心环测试结构';
+  outer.params={'同心环数':widths.length};
+  widths.forEach((width,i)=>outer.params['外 → 内 '+(i+1)+' · 环宽 nm']=width);
+  outer.parts=group.flatMap(v=>v.parts.filter(o=>o.l>=v.focus.l-.002&&o.r<=v.focus.r+.002&&o.d>=v.focus.d-.002&&o.u<=v.focus.u+.002));
+  outer.review=true;
+  for(let v of inner)nested.add(v)
+ }
+ devices=devices.filter(v=>!nested.has(v));
  throughGuides(instances,all,used,add);
- let routes=connect(all),seeds=new Set(devices.flatMap(v=>v.parts));
+ // Long, isolated parallel test lines have no input or output bends.
+ let bars=all.filter(o=>!used.has(o)&&!routes.has(o)&&!/^SEM|marker|frame_/i.test(o.name)&&o.w>=500&&o.h<5&&o.p.length===5&&ends(o)?.every(h=>Math.abs(h[1]-h[0]-o.h)<.001));
+ for(let row of Object.values(Object.groupBy(bars,o=>round(o.x)+'/'+round(o.w))))if(row.length>=6){
+  for(let o of row)add('Waveguide','直波导',[o],{'长度 µm':round(o.w),'宽度 nm':nm(o.h)}).through=true
+ }
+ adc(all,used,add);
+ let seeds=new Set(devices.flatMap(v=>v.parts));
  for(let v of devices)extend(v,routes,used,seeds);
- classifyOther(all.filter(o=>!used.has(o)&&!o.xy&&!o.array&&!/^(SEM|frame_|corner|nazca$)/i.test(o.name)),used,add,box);
+ classifyOther(all.filter(o=>!used.has(o)&&!o.xy&&!o.array&&!/^(SEM|frame_|corner)/i.test(o.name)),used,add,box,routes);
  let core=devices.filter(v=>v.through||!['Waveguide','Taper','Edge'].includes(v.type));
  for(let v of core)if(!v.traced)extend(v,routes,used,seeds);
  if(core.length){
@@ -281,7 +319,7 @@ function recognize(all){
 }
 
 
-function classifyOther(objects,used,add,box){
+function classifyOther(objects,used,add,box,routes){
  let a=objects.filter(o=>!/(marker|fiducial|alignment|logo|label)/i.test(o.name));
  // Group regularly spaced teeth. Curved teeth use the central chord for pitch and fill.
  for(let ax of [0,1]){
@@ -316,15 +354,26 @@ function classifyOther(objects,used,add,box){
    }
   }
  }
- let splitters=[];
+ let splitters=[],edges=new Map;
+ function edgeOf(q,key){
+  if(!q.path)return q[key];
+  let ax=key==='l'||key==='r'?0:1;
+  return (key==='l'||key==='d'?Math.min:Math.max)(q.p[0][ax],q.p.at(-1)[ax])
+ }
+ for(let q of a)if(!used.has(q))for(let key of ['l','r','u','d']){
+  let tag=key+Math.round(edgeOf(q,key)*100);
+  if(!edges.has(tag))edges.set(tag,[]);
+  edges.get(tag).push(q)
+ }
  for(let o of a){
   if(used.has(o)||o.path||o.p.length!==5||Math.min(o.w,o.h)<1.2)continue;
   let ax=o.w>=o.h?0:1, L=ax?o.h:o.w,W=ax?o.w:o.h;
   let ports=[[],[]],links=[];
-  for(let q of a){
-   if(q===o)continue;
-   for(let side of [0,1]){
-    let z=ax?(side?o.u:o.d):(side?o.r:o.l),other=ax?(side?q.d:q.u):(side?q.l:q.r);
+  for(let side of [0,1]){
+   let edge=ax?(side?'d':'u'):(side?'l':'r'),at=Math.round(100*(ax?(side?o.u:o.d):(side?o.r:o.l)));
+   for(let q of [-1,0,1].flatMap(i=>edges.get(edge+(at+i))||[])){
+    if(q===o||q.l>o.r+.005||q.r<o.l-.005||q.d>o.u+.005||q.u<o.d-.005)continue;
+    let z=ax?(side?o.u:o.d):(side?o.r:o.l),other=edgeOf(q,edge);
     if(Math.abs(z-other)>.005)continue;
     let H=cut(q,z+(side?1:-1)*.00001,ax);
     for(let i=1;i<H.length;i+=2){
@@ -335,13 +384,14 @@ function classifyOther(objects,used,add,box){
    }
   }
   let [m,n]=ports.map(g=>g.length);
-  if(!m||!n||Math.max(m,n)<2)continue;
+  if(!m||!n||Math.max(m,n)<2||Math.max(m,n)>16)continue;
   let p={'类型':m+'×'+n,'BOX 长 µm':round(L),'BOX 宽 µm':round(W)};
   ports.forEach((v,i)=>{if(v.length>1){v.sort((a,b)=>a-b);p[(i?'B':'A')+' 端口中心距 µm']=round(v[1]-v[0])}});
   for(let side of [0,1]){
    let group=links.filter(q=>(ax?q.y-o.y:q.x-o.x)*(side?1:-1)>0).sort((a,b)=>ax?a.x-b.x:a.y-b.y);
    group.forEach((q,i)=>{
-    let start=ax?q.d:q.l,end=ax?q.u:q.r;
+    if(q.path&&q.p.length>2)return;
+    let start=edgeOf(q,ax?'d':'l'),end=edgeOf(q,ax?'u':'r');
     let widths=[start+.00001,end-.00001].map(x=>cut(q,x,ax)).map(h=>nm(h[1]-h[0]));
     if(!side)widths.reverse();
     if(!widths.every(Number.isFinite))return;
@@ -352,27 +402,48 @@ function classifyOther(objects,used,add,box){
   }
   splitters.push(add('MMI','MMI · '+p['类型'],[o,...links],p,bounds([o,...links]),o.name,true))
  }
- // A pair of splitters sharing two distinct arms is an MZI candidate.
+ let network=routeComponents(routes,new Set(splitters.map(v=>v.parts[0])));
+ let paths=new Map(splitters.map(v=>[v,new Set(v.parts.slice(1).map(z=>network.get(z)||z))]));
+ let cascade=new Map;
+ // Distinct continuous paths between the same two boxes form an interferometer.
  for(let i=0;i<splitters.length;i++)for(let q of splitters.slice(i+1)){
-  let o=splitters[i],arms=o.parts.filter(z=>q.parts.includes(z));
-  if(arms.length===2&&arms[0]!==arms[1]){
-   let lengths=arms.map(z=>{
+  let o=splitters[i],arms=[...paths.get(o)].filter(z=>paths.get(q).has(z));
+  if(arms.length===1){
+   for(let [a,b] of [[o,q],[q,o]]){
+    if(!cascade.has(a))cascade.set(a,new Set);
+    cascade.get(a).add(b)
+   }
+  }
+  if(arms.length===2){
+   arms=arms.map(z=>Array.isArray(z)?z:[z]);
+   let lengths=arms.map(arm=>arm.reduce((total,z)=>{
     let sum=0;
     for(let i=1;i<z.p.length;i++)sum+=Math.hypot(z.p[i][0]-z.p[i-1][0],z.p[i][1]-z.p[i-1][1]);
-    if(z.path)return sum;
+    if(z.path)return total+sum;
+    if(z.p.length===5)return total+Math.max(z.w,z.h);
     let h=cut(z,z.l+.00001,0),k=cut(z,z.r-.00001,0);
-    return h.length===2&&k.length===2?(sum-h[1]+h[0]-k[1]+k[0])/2:NaN
-   });
+    let matched=routes.caps.get(z);
+    let caps=matched?.length===2?matched[0]+matched[1]:h.length===2&&k.length===2?h[1]-h[0]+k[1]-k[0]:NaN;
+    return total+(sum-caps)/2
+   },0));
    let p={'中心距 µm':round(Math.hypot(o.parts[0].x-q.parts[0].x,o.parts[0].y-q.parts[0].y))};
    if(lengths.every(Number.isFinite)){
     p['臂 A 估计 µm']=round(lengths[0]);p['臂 B 估计 µm']=round(lengths[1]);
     p['臂长差估计 µm']=round(Math.abs(lengths[0]-lengths[1]))
    }
-   add('MZI','MZI',[o.parts[0],q.parts[0],...arms],p,undefined,o.name,true)
+   let kind=p['臂长差估计 µm']>.1?'非对称 MZI':'MZI';
+   for(let v of [o,q]){
+    v.params['测试结构']=kind;
+    if(lengths.every(Number.isFinite))v.params['臂长差估计 µm']=p['臂长差估计 µm']
+   }
+   add('MZI',kind,[o.parts[0],q.parts[0],...arms.flat()],p,undefined,o.name,true)
   }
  }
+ for(let g of new Set(routeComponents(cascade).values()))for(let v of g)if(!v.params['测试结构']){
+  v.params['测试结构']='级联 MMI';v.params['级数']=g.length
+ }
  for(let o of a){
-  if(used.has(o))continue;
+  if(used.has(o)||routes.has(o)||o.name==='nazca'&&a.length>500)continue;
   let ax=o.w>=o.h?0:1,L=ax?o.h:o.w,W=ax?o.w:o.h;
   if(L<1||W<.01)continue;
   let lo=ax?o.d:o.l,hi=ax?o.u:o.r;
@@ -480,7 +551,8 @@ function bragg(all,used,add){
     dev.mirrors=[A,B]
    }else{
     p['光栅长度 µm']=round(A.w);
-    dev=add('CBG','CBG',A.parts,p,bounds(A.parts),A.parts[0].name,true);
+    let kind=Math.abs(A.chirp)<.002?'DBR':'CBG';
+    dev=add(kind,kind,A.parts,p,bounds(A.parts),A.parts[0].name,true);
     dev.mirrors=[A]
    }
   }
@@ -530,7 +602,7 @@ function eulerLoops(instances,all,used,add){
   let rows=[bars.filter(o=>o.y>b.y),bars.filter(o=>o.y<b.y)];
   if(rows.some(row=>!row.length||row.some(o=>Math.abs(o.y-row[0].y)>.006)))continue;
   let L=bounds(rows[0]).w;
-  if(Math.abs(bounds(rows[1]).w-L)>.01||arcs.some(o=>Math.abs(o.h-b.h/2)>.01))continue;
+  if(Math.abs(bounds(rows[1]).w-L)>.01||arcs.some(o=>Math.abs(o.h-(b.h+o.path)/2)>.01))continue;
   let bus,side,gap=Infinity;
   for(let o of all){
    if(g.includes(o)||o.p.length!==5||o.w<1||o.h>6||o.l>b.x+.002||o.r<b.x-.002)continue;
@@ -542,17 +614,27 @@ function eulerLoops(instances,all,used,add){
   for(let o of arcs){
    let per=0;
    for(let j=1;j<o.p.length;j++)per+=Math.hypot(o.p[j][0]-o.p[j-1][0],o.p[j][1]-o.p[j-1][1]);
-   length+=per/2-rw
+   length+=o.path?per:per/2-rw
   }
   let p={'环宽 nm':nm(rw),'直段 µm':round(L),'周长 µm':round(length)};
   if(bus)Object.assign(p,{'总线宽 nm':nm(bus.h),'Gap nm':nm(gap),'耦合长度 µm':round(Math.min(bus.r,b.x+L/2)-Math.max(bus.l,b.x-L/2)),'总线方位':side});
-  add('Euler','Euler',bus?[...g,bus]:g,p,b,g[0].name,true)
+  add('Euler','Euler racetrack',bus?[...g,bus]:g,p,b,g[0].name,true)
  }
 }
 // Require a narrow terminal on both ends to distinguish full test guides from routing.
 function throughGuides(instances,all,used,add){
  let term=new Map;
  for(let g of instances){
+  if(g.length===3&&g.every(o=>o.p.length===5&&o.h<5&&!used.has(o))){
+   let [left,body,right]=g.slice().sort((a,b)=>a.x-b.x);
+   let a=ends(left),b=ends(body),c=ends(right);
+   let joins=(u,v)=>u.every((y,i)=>Math.abs(y-v[i])<.003);
+   if(a&&b&&c&&body.w>500&&Math.abs(body.l-left.r)<.003&&Math.abs(right.l-body.r)<.003&&
+      joins(a[1],b[0])&&joins(b[0],b[1])&&joins(b[1],c[0])&&a[0][1]-a[0][0]<body.h-.02&&c[1][1]-c[1][0]<body.h-.02){
+    let p={'长度 µm':round(body.w),'宽度 nm':nm(body.h),'端面':'Single','左端 Tip nm':nm(a[0][1]-a[0][0]),'右端 Tip nm':nm(c[1][1]-c[1][0]),'左端 Taper 长 µm':round(left.w),'右端 Taper 长 µm':round(right.w)};
+    add('Waveguide','直波导 · Single',g,p,bounds([body])).through=true
+   }
+  }
   if(g.length<2||g.length>500)continue;
   let b=bounds(g);
   if(b.h>15||b.w<60||b.h<.1)continue;
@@ -629,7 +711,7 @@ function sagnacs(instances,all,used,add){
    if(o.p.length===5){length+=o.w;continue}
    let per=0;
    for(let j=1;j<o.p.length;j++)per+=Math.hypot(o.p[j][0]-o.p[j-1][0],o.p[j][1]-o.p[j-1][1]);
-   length+=per/2-coupler.h
+   length+=o.path?per:per/2-coupler.h
   }
   let p={'环宽 nm':nm(coupler.h),'内耦合长度 µm':round(coupler.w),'内 Gap nm':nm(Math.abs(mate.y-coupler.y)-(coupler.h+mate.h)/2),'周长 µm':round(length)};
   let bus=all.find(o=>!g.includes(o)&&o.p.length===5&&bars.some(q=>Math.abs(o.x-q.x)<.005&&Math.abs(o.w-q.w)<.005&&Math.abs(o.y-q.y)<5));
@@ -641,8 +723,20 @@ function sagnacs(instances,all,used,add){
  }
 }
 // Match end faces across cell boundaries, including oblique caps of segmented bends.
+function routeComponents(links,skip=new Set){
+ let index=new Map;
+ for(let o of links.keys()){
+  if(skip.has(o)||index.has(o))continue;
+  let group=[o];index.set(o,group);
+  for(let z of group)for(let q of links.get(z)||[])if(!skip.has(q)&&!index.has(q)){
+   group.push(q);index.set(q,group)
+  }
+ }
+ return index
+}
 function connect(all){
  let buckets=new Map,links=new Map;
+ links.caps=new Map;
  function port(o,x,y,w){
   let X=Math.round(x*100),Y=Math.round(y*100),key=X*1e8+Y;
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
@@ -650,7 +744,11 @@ function connect(all){
    for(let t of g)if(t.o!==o&&Math.abs(t.w-w)<.012&&Math.hypot(x-t.x,y-t.y)<.007){
     if(!links.has(o))links.set(o,new Set);
     if(!links.has(t.o))links.set(t.o,new Set);
-    links.get(o).add(t.o);links.get(t.o).add(o)
+    links.get(o).add(t.o);links.get(t.o).add(o);
+    for(let [part,width] of [[o,w],[t.o,t.w]]){
+     if(!links.caps.has(part))links.caps.set(part,[]);
+     links.caps.get(part).push(width)
+    }
    }
   }
   if(!buckets.has(key))buckets.set(key,[]);
@@ -691,7 +789,9 @@ function extend(v,links,used,seeds){
   let tips=q.filter(o=>o.w>20&&o.h<5&&o.p.length===5).sort((a,b)=>dir*(b.x-a.x)).filter(o=>{
    let e=ends(o);if(!e)return false;
    let [a,b]=e.map(h=>nm(h[1]-h[0]));
-   return dir*(b-a)<-20&&Math.min(a,b)<550&&( /coupler|inverse_taper/i.test(o.name)||q.some(t=>t!==o&&Math.abs((dir<0?t.r-o.l:t.l-o.r))<.005&&Math.abs(t.y-o.y)<.01&&t.w>100))
+   let end=dir<0?o.l:o.r;
+   let terminal=links.get(o)?.size===1&&q.every(t=>dir*((dir<0?t.l:t.r)-end)<.003);
+   return dir*(b-a)<-20&&Math.min(a,b)<550&&(terminal||/coupler|inverse_taper/i.test(o.name)||q.some(t=>t!==o&&Math.abs((dir<0?t.r-o.l:t.l-o.r))<.005&&Math.abs(t.y-o.y)<.01&&t.w>100))
   });
   let side=dir<0?'左':'右';
   if(!tips.length&&p['端面']==='Double'){
@@ -707,6 +807,7 @@ function extend(v,links,used,seeds){
    p[k+'Taper 长 µm']=round(tip.w);
    p[k+'Y µm']=round(tip.y);
    p[k+'Tip nm']=nm(h[1]-h[0]);p['端面']??='Single'
+   if(tips.length===1&&p['端面']==='Single')p['Tip nm']=p[k+'Tip nm']
   })
  }
 }
